@@ -210,7 +210,7 @@ class MainActivity : Activity() {
                 .split(",").mapNotNull { it.trim().toIntOrNull() }
         )
         buildUi()
-        log("LED Lamp v1.2 — fita de 66 LEDs.")
+        log("LED Lamp v1.3 — fita de 66 LEDs.")
         log("Feche o MR Star antes de conectar, pois a fita aceita uma conexão por vez.")
         ensurePermissions()
     }
@@ -439,6 +439,19 @@ class MainActivity : Activity() {
                 }
             })
         }, matchWrap(bottom = 8))
+
+        pageMain.addView(Button(this).apply {
+            text = "Sequência acende e apaga (experimental)"
+            setOnClickListener { runSequenceExperiment() }
+        }, matchWrap(bottom = 8))
+        pageMain.addView(TextView(this).apply {
+            text = "Experimento: usa o microfone da fita variando a sensibilidade " +
+                "devagar, para tentar acender os LEDs em sequência a partir do módulo " +
+                "BT e depois apagá-los na ordem inversa. Funciona melhor com um som " +
+                "constante por perto, como uma música tocando."
+            textSize = 14f
+            setPadding(0, dp(2), 0, dp(8))
+        }, matchWrap())
 
         pageExplorer.addView(sectionTitle("Efeitos internos"))
         val effects = listOf(
@@ -814,6 +827,28 @@ class MainActivity : Activity() {
             frame(0x12, byteArrayOf(percent.coerceIn(0, 100).toByte())),
             "Sensibilidade do microfone $percent"
         )
+    }
+
+    private var sequenceRunning = false
+
+    private fun runSequenceExperiment() {
+        if (sequenceRunning) {
+            log("A sequência experimental já está rodando.")
+            return
+        }
+        sequenceRunning = true
+        log("Sequência experimental: ligando microfone e variando a sensibilidade…")
+        sendMicMode(true)
+        val steps = (0..100 step 4) + (96 downTo 0 step 4)
+        steps.forEachIndexed { index, value ->
+            handler.postDelayed({
+                sendMicSensitivity(value)
+                if (index == steps.lastIndex) {
+                    sequenceRunning = false
+                    log("Sequência experimental terminada.")
+                }
+            }, 600L + index * 140L)
+        }
     }
 
     private fun sendPower(on: Boolean) {
