@@ -210,7 +210,7 @@ class MainActivity : Activity() {
                 .split(",").mapNotNull { it.trim().toIntOrNull() }
         )
         buildUi()
-        log("LED Lamp v1.1 — fita de 66 LEDs.")
+        log("LED Lamp v1.2 — fita de 66 LEDs.")
         log("Feche o MR Star antes de conectar, pois a fita aceita uma conexão por vez.")
         ensurePermissions()
     }
@@ -408,6 +408,36 @@ class MainActivity : Activity() {
             text = "Vista de fora (inverte a direção)"
             textSize = 16f
             setOnCheckedChangeListener { _, checked -> sendReverse(checked) }
+        }, matchWrap(bottom = 8))
+
+        pageMain.addView(sectionTitle("Microfone da fita"))
+        pageMain.addView(TextView(this).apply {
+            text = "Com o microfone ligado, os LEDs acendem em sequência a partir do " +
+                "módulo BT conforme a intensidade do som, como um medidor de volume."
+            textSize = 14f
+            setPadding(0, dp(2), 0, dp(8))
+        }, matchWrap())
+        val micRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        micRow.addView(Button(this).apply {
+            text = "Ligar microfone"
+            setOnClickListener { sendMicMode(true) }
+        }, weighted())
+        micRow.addView(Button(this).apply {
+            text = "Desligar microfone"
+            setOnClickListener { sendMicMode(false) }
+        }, weighted())
+        pageMain.addView(micRow, matchWrap(bottom = 4))
+        pageMain.addView(sliderLabel("Sensibilidade do microfone"))
+        pageMain.addView(SeekBar(this).apply {
+            max = 100
+            progress = 50
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) = Unit
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                    sendMicSensitivity(seekBar?.progress ?: 50)
+                }
+            })
         }, matchWrap(bottom = 8))
 
         pageExplorer.addView(sectionTitle("Efeitos internos"))
@@ -770,6 +800,20 @@ class MainActivity : Activity() {
         in 76..83 -> "Rastro " + listOf("7 cores","vermelho","verde","azul","amarelo","ciano","roxo","branco")[id - 76]
         in 84..93 -> "Correndo " + listOf("vermelho","verde","azul","amarelo","ciano","roxo","branco","7 cores","azul-verde-vermelho","roxo-ciano-amarelo")[id - 84]
         else -> "sem efeito conhecido"
+    }
+
+    private fun sendMicMode(on: Boolean) {
+        sendFrame(
+            frame(0x0F, byteArrayOf(if (on) 0x01 else 0x00)),
+            if (on) "Ligar microfone" else "Desligar microfone"
+        )
+    }
+
+    private fun sendMicSensitivity(percent: Int) {
+        sendFrame(
+            frame(0x12, byteArrayOf(percent.coerceIn(0, 100).toByte())),
+            "Sensibilidade do microfone $percent"
+        )
     }
 
     private fun sendPower(on: Boolean) {
