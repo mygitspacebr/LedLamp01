@@ -210,7 +210,7 @@ class MainActivity : Activity() {
                 .split(",").mapNotNull { it.trim().toIntOrNull() }
         )
         buildUi()
-        log("LED Lamp v1.0 — fita de 66 LEDs.")
+        log("LED Lamp v1.1 — fita de 66 LEDs.")
         log("Feche o MR Star antes de conectar, pois a fita aceita uma conexão por vez.")
         ensurePermissions()
     }
@@ -355,8 +355,8 @@ class MainActivity : Activity() {
             setPadding(0, dp(2), 0, dp(8))
         }, matchWrap())
         val simEffects = listOf<Pair<String, () -> Unit>>(
-            "Super-máquina" to { sendTrailEffect() },
-            "Cometa" to { sendTrailEffect() },
+            "Super-máquina" to { sendSuperMachineEffect() },
+            "Cometa" to { sendCometEffect() },
             "Correndo" to { sendRunningEffect() },
             "Água correndo" to { applyEffect(55) },
             "Abrir/fechar centro-bordas" to { sendOpenCloseEffect() },
@@ -380,14 +380,14 @@ class MainActivity : Activity() {
                 setOnClickListener { action() }
             }, weighted())
         }
-        pageMain.addView(sliderLabel("Rastro (super-máquina/cometa)"))
+        pageMain.addView(sliderLabel("Rastro do cometa"))
         val trailRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf("Curto" to 0, "Médio" to 1, "Longo" to 2).forEach { (label, level) ->
             trailRow.addView(Button(this).apply {
                 text = label
                 setOnClickListener {
                     trailLevel = level
-                    log("Rastro: $label. Toque em Super-máquina ou Cometa para aplicar.")
+                    log("Rastro do cometa: $label. Toque em Cometa para aplicar.")
                 }
             }, weighted())
         }
@@ -724,19 +724,31 @@ class MainActivity : Activity() {
         0 -> 0; 120 -> 1; 240 -> 2; 60 -> 3; 180 -> 4; 300 -> 5; else -> 6
     }
 
-    private fun sendTrailEffect() {
+    private fun sendSuperMachineEffect() {
+        // Ponto de luz caminhando: família "Correndo", mais rápida.
+        val id = 84 + colorIndex()
+        log("Super-máquina ($selectedColorName) → efeito interno $id, velocidade 80.")
+        sendSpeed(80)
+        applyEffect(id)
+    }
+
+    private fun sendCometEffect() {
+        // Cabeça com cauda: família "Rastro" (ou água correndo no rastro longo), mais lenta.
         val id = when (trailLevel) {
             0 -> 84 + colorIndex()
             2 -> 55
             else -> 76 + colorIndex()
         }
-        log("Super-máquina/cometa ($selectedColorName) → efeito interno $id.")
+        log("Cometa ($selectedColorName) → efeito interno $id, velocidade 40.")
+        sendSpeed(40)
         applyEffect(id)
     }
 
     private fun sendRunningEffect() {
-        val id = 84 + colorIndex()
-        log("Correndo ($selectedColorName) → efeito interno $id.")
+        // Fluxo contínuo de cores: família "Água correndo".
+        val id = 55 + (colorIndex() % 8)
+        log("Correndo ($selectedColorName) → efeito interno $id, velocidade 60.")
+        sendSpeed(60)
         applyEffect(id)
     }
 
