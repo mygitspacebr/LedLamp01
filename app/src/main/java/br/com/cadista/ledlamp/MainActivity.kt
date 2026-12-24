@@ -2,6 +2,7 @@ package br.com.cadista.ledlamp
 
 import android.Manifest
 import android.app.Activity
+import android.app.TimePickerDialog
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
@@ -33,6 +34,7 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import java.util.ArrayDeque
+import java.util.Calendar
 import java.util.Locale
 import java.util.UUID
 
@@ -69,6 +71,23 @@ class MainActivity : Activity() {
     private var selectedColorName = "Vermelho"
     private var trailLevel = 1
     private val favoriteEffects = sortedSetOf<Int>()
+
+    private data class ScheduleState(
+        var enabled: Boolean = false,
+        var hour: Int = 0,
+        var minute: Int = 0,
+        var dayMask: Int = 0
+    )
+
+    private val scheduleOn = ScheduleState()
+    private val scheduleOff = ScheduleState()
+    private lateinit var scheduleOnSwitch: Switch
+    private lateinit var scheduleOffSwitch: Switch
+    private lateinit var scheduleOnTimeButton: Button
+    private lateinit var scheduleOffTimeButton: Button
+    private val scheduleOnDayButtons = mutableListOf<Button>()
+    private val scheduleOffDayButtons = mutableListOf<Button>()
+    private var updatingScheduleUi = false
 
     private val adapter: BluetoothAdapter?
         get() = (getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
@@ -186,6 +205,7 @@ class MainActivity : Activity() {
             val value = characteristic.value ?: return
             runOnUiThread {
                 log("Resposta ${shortUuid(characteristic.uuid)}: ${value.toHex()}")
+                handleScheduleReply(value)
             }
         }
 
@@ -197,6 +217,7 @@ class MainActivity : Activity() {
         ) {
             runOnUiThread {
                 log("Resposta ${shortUuid(characteristic.uuid)}: ${value.toHex()}")
+                handleScheduleReply(value)
             }
         }
     }
@@ -209,8 +230,9 @@ class MainActivity : Activity() {
             prefs.getString("favoriteEffects", "")!!
                 .split(",").mapNotNull { it.trim().toIntOrNull() }
         )
+        loadScheduleState()
         buildUi()
-        log("LED Lamp v1.3 — fita de 66 LEDs.")
+        log("LED Lamp v1.4 — fita de 66 LEDs.")
         log("Feche o MR Star antes de conectar, pois a fita aceita uma conexão por vez.")
         ensurePermissions()
     }
@@ -279,12 +301,17 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             visibility = android.view.View.GONE
         }
+        val pageSchedule = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = android.view.View.GONE
+        }
         val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         tabRow.addView(Button(this).apply {
             text = "Principal"
             setOnClickListener {
                 pageMain.visibility = android.view.View.VISIBLE
                 pageExplorer.visibility = android.view.View.GONE
+                pageSchedule.visibility = android.view.View.GONE
             }
         }, weighted())
         tabRow.addView(Button(this).apply {
@@ -292,6 +319,16 @@ class MainActivity : Activity() {
             setOnClickListener {
                 pageMain.visibility = android.view.View.GONE
                 pageExplorer.visibility = android.view.View.VISIBLE
+                pageSchedule.visibility = android.view.View.GONE
+            }
+        }, weighted())
+        tabRow.addView(Button(this).apply {
+            text = "Agendamento"
+            setOnClickListener {
+                pageMain.visibility = android.view.View.GONE
+                pageExplorer.visibility = android.view.View.GONE
+                pageSchedule.visibility = android.view.View.VISIBLE
+                querySchedules()
             }
         }, weighted())
         root.addView(tabRow, matchWrap(bottom = 8))
@@ -453,6 +490,29 @@ class MainActivity : Activity() {
             setPadding(0, dp(2), 0, dp(8))
         }, matchWrap())
 
+        pageSchedule.addView(sectionTitle("Ligar e desligar automaticamente"))
+        pageSchedule.addView(TextView(this).apply {
+            text = "Escolha a hora e os dias da semana, ligue a chave de cada " +
+                "agendamento e toque em “Salvar na fita”. O relógio do celular " +
+                "é enviado junto, para a fita saber a hora atual."
+            textSize = 14f
+            setPadding(0, dp(2), 0, dp(8))
+        }, matchWrap())
+        buildScheduleCard(pageSchedule, true)
+        buildScheduleCard(pageSchedule, false)
+        pageSchedule.addView(Button(this).apply {
+            text = "Salvar agendamento na fita"
+            setOnClickListener { saveSchedulesToStrip() }
+        }, matchWrap(bottom = 6))
+        pageSchedule.addView(TextView(this).apply {
+            text = "A fita precisa continuar ligada na energia (USB/fonte) para " +
+                "o agendamento funcionar. Se faltar energia, conecte de novo e " +
+                "salve outra vez para acertar o relógio dela."
+            textSize = 14f
+            setPadding(0, dp(2), 0, dp(8))
+        }, matchWrap())
+        updateScheduleUi()
+
         pageExplorer.addView(sectionTitle("Efeitos internos"))
         val effects = listOf(
             "Automático" to 0x01,
@@ -557,6 +617,7 @@ class MainActivity : Activity() {
 
         root.addView(pageMain, matchWrap())
         root.addView(pageExplorer, matchWrap())
+        root.addView(pageSchedule, matchWrap())
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
@@ -813,6 +874,196 @@ class MainActivity : Activity() {
         in 76..83 -> "Rastro " + listOf("7 cores","vermelho","verde","azul","amarelo","ciano","roxo","branco")[id - 76]
         in 84..93 -> "Correndo " + listOf("vermelho","verde","azul","amarelo","ciano","roxo","branco","7 cores","azul-verde-vermelho","roxo-ciano-amarelo")[id - 84]
         else -> "sem efeito conhecido"
+    }
+
+    private fun buildScheduleCard(parent: LinearLayout, turnOn: Boolean) {
+        val state = if (turnOn) scheduleOn else scheduleOff
+        parent.addView(sectionTitle(if (turnOn) "Ligar automaticamente" else "Desligar automaticamente"))
+        val switch = Switch(this).apply {
+            text = if (turnOn) "Agendamento de ligar" else "Agendamento de desligar"
+            textSize = 17f
+            setOnCheckedChangeListener { _, checked ->
+                if (!updatingScheduleUi) {
+                    state.enabled = checked
+                    saveScheduleState()
+                }
+            }
+        }
+        if (turnOn) scheduleOnSwitch = switch else scheduleOffSwitch = switch
+        parent.addView(switch, matchWrap(bottom = 4))
+
+        val timeButton = Button(this).apply {
+            textSize = 22f
+            setOnClickListener {
+                TimePickerDialog(
+                    this@MainActivity,
+                    { _, hour, minute ->
+                        state.hour = hour
+                        state.minute = minute
+                        saveScheduleState()
+                        updateScheduleUi()
+                    },
+                    state.hour,
+                    state.minute,
+                    true
+                ).show()
+            }
+        }
+        if (turnOn) scheduleOnTimeButton = timeButton else scheduleOffTimeButton = timeButton
+        parent.addView(timeButton, matchWrap(bottom = 4))
+
+        val dayLabels = listOf("Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom")
+        val dayRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val buttons = if (turnOn) scheduleOnDayButtons else scheduleOffDayButtons
+        dayLabels.forEachIndexed { index, label ->
+            val button = Button(this).apply {
+                text = label
+                textSize = 13f
+                setPadding(dp(2), dp(6), dp(2), dp(6))
+                setOnClickListener {
+                    state.dayMask = state.dayMask xor (1 shl index)
+                    saveScheduleState()
+                    updateScheduleUi()
+                }
+            }
+            buttons.add(button)
+            dayRow.addView(button, weighted())
+        }
+        parent.addView(dayRow, matchWrap(bottom = 10))
+    }
+
+    private fun updateScheduleUi() {
+        if (!::scheduleOnSwitch.isInitialized) return
+        updatingScheduleUi = true
+        scheduleOnSwitch.isChecked = scheduleOn.enabled
+        scheduleOffSwitch.isChecked = scheduleOff.enabled
+        scheduleOnTimeButton.text = formatTime(scheduleOn)
+        scheduleOffTimeButton.text = formatTime(scheduleOff)
+        updateDayButtons(scheduleOnDayButtons, scheduleOn.dayMask)
+        updateDayButtons(scheduleOffDayButtons, scheduleOff.dayMask)
+        updatingScheduleUi = false
+    }
+
+    private fun updateDayButtons(buttons: List<Button>, mask: Int) {
+        buttons.forEachIndexed { index, button ->
+            val selected = mask and (1 shl index) != 0
+            button.setBackgroundColor(
+                if (selected) Color.rgb(46, 125, 50) else Color.rgb(224, 224, 224)
+            )
+            button.setTextColor(if (selected) Color.WHITE else Color.rgb(66, 66, 66))
+        }
+    }
+
+    private fun formatTime(state: ScheduleState): String =
+        "%02d:%02d".format(Locale.US, state.hour, state.minute)
+
+    private fun loadScheduleState() {
+        val prefs = getSharedPreferences("ledtestes", Context.MODE_PRIVATE)
+        scheduleOn.enabled = prefs.getBoolean("scheduleOnEnabled", false)
+        scheduleOn.hour = prefs.getInt("scheduleOnHour", 0)
+        scheduleOn.minute = prefs.getInt("scheduleOnMinute", 0)
+        scheduleOn.dayMask = prefs.getInt("scheduleOnDays", 0)
+        scheduleOff.enabled = prefs.getBoolean("scheduleOffEnabled", false)
+        scheduleOff.hour = prefs.getInt("scheduleOffHour", 0)
+        scheduleOff.minute = prefs.getInt("scheduleOffMinute", 0)
+        scheduleOff.dayMask = prefs.getInt("scheduleOffDays", 0)
+    }
+
+    private fun saveScheduleState() {
+        getSharedPreferences("ledtestes", Context.MODE_PRIVATE).edit()
+            .putBoolean("scheduleOnEnabled", scheduleOn.enabled)
+            .putInt("scheduleOnHour", scheduleOn.hour)
+            .putInt("scheduleOnMinute", scheduleOn.minute)
+            .putInt("scheduleOnDays", scheduleOn.dayMask)
+            .putBoolean("scheduleOffEnabled", scheduleOff.enabled)
+            .putInt("scheduleOffHour", scheduleOff.hour)
+            .putInt("scheduleOffMinute", scheduleOff.minute)
+            .putInt("scheduleOffDays", scheduleOff.dayMask)
+            .apply()
+    }
+
+    private fun saveSchedulesToStrip() {
+        saveScheduleState()
+        if ((scheduleOn.enabled && scheduleOn.dayMask == 0) ||
+            (scheduleOff.enabled && scheduleOff.dayMask == 0)
+        ) {
+            Toast.makeText(
+                this,
+                "Escolha pelo menos um dia da semana",
+                Toast.LENGTH_LONG
+            ).show()
+            log("Agendamento não enviado: falta escolher o dia da semana.")
+            return
+        }
+        if (gatt == null || writeCharacteristic == null) {
+            Toast.makeText(this, "Conecte na fita primeiro", Toast.LENGTH_LONG).show()
+            log("Agendamento guardado no celular; conecte na fita e salve de novo para enviar.")
+            return
+        }
+        sendClockSync()
+        sendSchedule(true, scheduleOn)
+        sendSchedule(false, scheduleOff)
+        handler.postDelayed({ querySchedules() }, 700)
+        Toast.makeText(this, "Agendamento enviado para a fita", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun sendClockSync() {
+        val now = Calendar.getInstance()
+        val year = now.get(Calendar.YEAR)
+        val weekday = ((now.get(Calendar.DAY_OF_WEEK) + 5) % 7) + 1 // 1=segunda … 7=domingo
+        val bytes = byteArrayOf(
+            0xBC.toByte(), 0x0B, 0x07,
+            hi(year), lo(year),
+            (now.get(Calendar.MONTH) + 1).toByte(),
+            now.get(Calendar.DAY_OF_MONTH).toByte(),
+            now.get(Calendar.HOUR_OF_DAY).toByte(),
+            now.get(Calendar.MINUTE).toByte(),
+            now.get(Calendar.SECOND).toByte(),
+            0x55,
+            weekday.toByte()
+        )
+        sendFrame(bytes, "Acertar relógio da fita")
+    }
+
+    private fun sendSchedule(turnOn: Boolean, state: ScheduleState) {
+        val mask = (state.dayMask and 0x7F) or if (state.enabled) 0 else 0x80
+        val bytes = frame(
+            0x0D,
+            byteArrayOf(
+                0x01,
+                if (turnOn) 0x01 else 0x00,
+                if (state.enabled) 0x01 else 0x00,
+                mask.toByte(),
+                state.hour.toByte(),
+                state.minute.toByte()
+            )
+        )
+        sendFrame(
+            bytes,
+            "Agendamento ${if (turnOn) "ligar" else "desligar"} " +
+                "${formatTime(state)} ${if (state.enabled) "ativado" else "desativado"}"
+        )
+    }
+
+    private fun querySchedules() {
+        if (gatt == null || writeCharacteristic == null) return
+        sendFrame(frame(0x0C, byteArrayOf(0x01)), "Consultar agendamentos")
+    }
+
+    private fun handleScheduleReply(value: ByteArray) {
+        if (value.size < 9 || (value[1].toInt() and 0xFF) != 0x0D) return
+        val turnOn = (value[4].toInt() and 0xFF) == 1
+        val state = if (turnOn) scheduleOn else scheduleOff
+        state.enabled = (value[5].toInt() and 0xFF) != 0
+        state.dayMask = value[6].toInt() and 0x7F
+        state.hour = value[7].toInt() and 0xFF
+        state.minute = value[8].toInt() and 0xFF
+        saveScheduleState()
+        updateScheduleUi()
+        log(
+            "Agendamento lido da fita: ${if (turnOn) "ligar" else "desligar"} " +
+                "${formatTime(state)}, ${if (state.enabled) "ativado" else "desativado"}."
+        )
     }
 
     private fun sendMicMode(on: Boolean) {

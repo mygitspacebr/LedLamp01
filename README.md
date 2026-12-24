@@ -7,6 +7,9 @@ App Android próprio para controlar a fita LED Bluetooth MR Star (GATT--DEMO) de
   arco-íris, estrelas, fogo/vela e barra de progresso) chamando o efeito interno
   mais próximo do controlador, com ajustes de cor, rastro, velocidade e vista
   de dentro/fora.
+- Aba Agendamento: ligar e desligar automaticamente, cada um com chave
+  liga/desliga, hora e dias da semana; ao salvar, o app acerta o relógio
+  da fita e envia os dois agendamentos ao controlador.
 - Aba Explorador de efeitos: tudo do LED Testes v0.4 — efeitos um por um
   (Anterior/Próximo, ±10, repetir), nomes conhecidos, favoritos salvos,
   velocidade, direção, definir quantidade de LEDs (66) e registro compartilhável.
