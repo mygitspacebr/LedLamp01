@@ -232,7 +232,7 @@ class MainActivity : Activity() {
         )
         loadScheduleState()
         buildUi()
-        log("LED Lamp v1.4 — fita de 66 LEDs.")
+        log("LED Lamp v1.5 — fita de 66 LEDs.")
         log("Feche o MR Star antes de conectar, pois a fita aceita uma conexão por vez.")
         ensurePermissions()
     }
@@ -1000,10 +1000,38 @@ class MainActivity : Activity() {
             log("Agendamento guardado no celular; conecte na fita e salve de novo para enviar.")
             return
         }
+        // O controlador parece guardar também os segundos do momento do ajuste.
+        // Esperar o minuto virar e sincronizar em :00 faz o agendamento
+        // disparar no começo exato do minuto escolhido.
+        val now = Calendar.getInstance()
+        val waitMs = (60 - now.get(Calendar.SECOND)) * 1000L -
+            now.get(Calendar.MILLISECOND) + 150L
+        if (now.get(Calendar.SECOND) == 0) {
+            sendSchedulesNow()
+        } else {
+            val seconds = (waitMs / 1000).toInt()
+            Toast.makeText(
+                this,
+                "Aguardando o minuto virar para acertar sem os segundos…",
+                Toast.LENGTH_LONG
+            ).show()
+            log("Aguardando ${seconds}s para enviar o agendamento com os segundos zerados…")
+            setStatus("Aguardando o minuto virar para salvar o agendamento…")
+            handler.postDelayed({ sendSchedulesNow() }, waitMs)
+        }
+    }
+
+    private fun sendSchedulesNow() {
+        if (gatt == null || writeCharacteristic == null) {
+            log("Agendamento não enviado: a fita desconectou durante a espera.")
+            setStatus("Desconectado. Conecte na fita e salve o agendamento de novo.")
+            return
+        }
         sendClockSync()
         sendSchedule(true, scheduleOn)
         sendSchedule(false, scheduleOff)
         handler.postDelayed({ querySchedules() }, 700)
+        setStatus("Agendamento salvo na fita, com os segundos zerados.")
         Toast.makeText(this, "Agendamento enviado para a fita", Toast.LENGTH_SHORT).show()
     }
 
@@ -1018,7 +1046,7 @@ class MainActivity : Activity() {
             now.get(Calendar.DAY_OF_MONTH).toByte(),
             now.get(Calendar.HOUR_OF_DAY).toByte(),
             now.get(Calendar.MINUTE).toByte(),
-            now.get(Calendar.SECOND).toByte(),
+            0x00, // segundos zerados
             0x55,
             weekday.toByte()
         )
