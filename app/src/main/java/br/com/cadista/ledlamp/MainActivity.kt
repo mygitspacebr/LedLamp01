@@ -29,6 +29,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
@@ -88,6 +89,9 @@ class MainActivity : Activity() {
     private val scheduleOnDayButtons = mutableListOf<Button>()
     private val scheduleOffDayButtons = mutableListOf<Button>()
     private var updatingScheduleUi = false
+    private lateinit var scheduleStatusView: TextView
+    private lateinit var scheduleProgress: ProgressBar
+    private var scheduleCountdown: Runnable? = null
 
     private val adapter: BluetoothAdapter?
         get() = (getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
@@ -232,7 +236,7 @@ class MainActivity : Activity() {
         )
         loadScheduleState()
         buildUi()
-        log("LED Lamp v1.5 — fita de 66 LEDs.")
+        log("LED Lamp v1.6 — fita de 66 LEDs.")
         log("Feche o MR Star antes de conectar, pois a fita aceita uma conexão por vez.")
         ensurePermissions()
     }
@@ -498,6 +502,18 @@ class MainActivity : Activity() {
             textSize = 14f
             setPadding(0, dp(2), 0, dp(8))
         }, matchWrap())
+        scheduleStatusView = TextView(this).apply {
+            text = "Nenhum agendamento enviado nesta sessão."
+            textSize = 17f
+            setTextColor(Color.rgb(27, 94, 32))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setBackgroundColor(Color.rgb(232, 245, 233))
+        }
+        pageSchedule.addView(scheduleStatusView, matchWrap(bottom = 6))
+        scheduleProgress = ProgressBar(this).apply {
+            visibility = android.view.View.GONE
+        }
+        pageSchedule.addView(scheduleProgress, matchWrap(bottom = 10))
         buildScheduleCard(pageSchedule, true)
         buildScheduleCard(pageSchedule, false)
         pageSchedule.addView(Button(this).apply {
@@ -1010,21 +1026,60 @@ class MainActivity : Activity() {
             sendSchedulesNow()
         } else {
             val seconds = (waitMs / 1000).toInt()
-            Toast.makeText(
-                this,
-                "Aguardando o minuto virar para acertar sem os segundos…",
-                Toast.LENGTH_LONG
-            ).show()
             log("Aguardando ${seconds}s para enviar o agendamento com os segundos zerados…")
             setStatus("Aguardando o minuto virar para salvar o agendamento…")
+            startScheduleCountdown(waitMs)
             handler.postDelayed({ sendSchedulesNow() }, waitMs)
         }
+    }
+
+    private fun showScheduleStatus(text: String, done: Boolean) {
+        if (!::scheduleStatusView.isInitialized) return
+        scheduleStatusView.text = text
+        if (done) {
+            scheduleStatusView.setBackgroundColor(Color.rgb(200, 230, 201))
+            scheduleProgress.visibility = android.view.View.GONE
+            scheduleCountdown?.let { handler.removeCallbacks(it) }
+            scheduleCountdown = null
+        } else {
+            scheduleStatusView.setBackgroundColor(Color.rgb(255, 243, 224))
+            scheduleStatusView.setTextColor(Color.rgb(230, 81, 0))
+            scheduleProgress.visibility = android.view.View.VISIBLE
+        }
+        if (done) scheduleStatusView.setTextColor(Color.rgb(27, 94, 32))
+    }
+
+    private fun startScheduleCountdown(waitMs: Long) {
+        scheduleCountdown?.let { handler.removeCallbacks(it) }
+        val deadline = System.currentTimeMillis() + waitMs
+        val runnable = object : Runnable {
+            override fun run() {
+                val remainingMs = deadline - System.currentTimeMillis()
+                if (remainingMs <= 0) {
+                    showScheduleStatus("Enviando o agendamento para a fita…", done = false)
+                    return
+                }
+                val seconds = ((remainingMs + 999) / 1000).toInt()
+                showScheduleStatus(
+                    "⏳ Aguardando o minuto virar para acertar sem os segundos…\n" +
+                        "Faltam $seconds segundo(s). Mantenha o celular conectado à fita.",
+                    done = false
+                )
+                handler.postDelayed(this, 250)
+            }
+        }
+        scheduleCountdown = runnable
+        handler.post(runnable)
     }
 
     private fun sendSchedulesNow() {
         if (gatt == null || writeCharacteristic == null) {
             log("Agendamento não enviado: a fita desconectou durante a espera.")
             setStatus("Desconectado. Conecte na fita e salve o agendamento de novo.")
+            showScheduleStatus(
+                "✗ A fita desconectou durante a espera. Conecte de novo e salve outra vez.",
+                done = true
+            )
             return
         }
         sendClockSync()
@@ -1032,7 +1087,11 @@ class MainActivity : Activity() {
         sendSchedule(false, scheduleOff)
         handler.postDelayed({ querySchedules() }, 700)
         setStatus("Agendamento salvo na fita, com os segundos zerados.")
-        Toast.makeText(this, "Agendamento enviado para a fita", Toast.LENGTH_SHORT).show()
+        showScheduleStatus(
+            "✓ Agendamento salvo na fita, com os segundos zerados. " +
+                "Ele vai disparar no começo exato do minuto escolhido.",
+            done = true
+        )
     }
 
     private fun sendClockSync() {
