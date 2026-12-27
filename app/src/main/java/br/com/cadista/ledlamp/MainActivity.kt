@@ -236,7 +236,7 @@ class MainActivity : Activity() {
         )
         loadScheduleState()
         buildUi()
-        log("LED Lamp v1.7 — fita de 66 LEDs.")
+        log("LED Lamp v1.8 — fita de 66 LEDs.")
         log("Feche o MR Star antes de conectar, pois a fita aceita uma conexão por vez.")
         ensurePermissions()
     }
@@ -1016,29 +1016,19 @@ class MainActivity : Activity() {
             log("Agendamento guardado no celular; conecte na fita e salve de novo para enviar.")
             return
         }
-        // Salva na hora, acertando o relógio com o horário completo do celular.
-        // Como este controlador guarda a "fase" dos segundos do ajuste, o app
-        // faz sozinho um ajuste fino no virar do próximo minuto (segundos
-        // zerados), sem travar a tela nem exigir espera do usuário.
-        sendClockSync(exactSeconds = true)
+        // Salva na hora, como nos aplicativos oficiais: acerta o relógio com o
+        // horário completo do celular (incluindo os segundos) e envia os
+        // agendamentos, sem espera nem ajuste posterior.
+        sendClockSync()
         sendSchedule(true, scheduleOn)
         sendSchedule(false, scheduleOff)
-        val now = Calendar.getInstance()
-        val waitMs = (60 - now.get(Calendar.SECOND)) * 1000L -
-            now.get(Calendar.MILLISECOND) + 150L
-        if (now.get(Calendar.SECOND) == 0) {
-            showScheduleStatus(
-                "✓ Agendamento salvo na fita, com os segundos zerados. " +
-                    "Ele vai disparar no começo exato do minuto escolhido.",
-                done = true
-            )
-            handler.postDelayed({ querySchedules() }, 700)
-        } else {
-            log("Agendamento salvo; ajuste fino automático em ${(waitMs / 1000).toInt()}s.")
-            setStatus("Agendamento salvo. Ajuste fino automático no virar do minuto…")
-            startScheduleCountdown(waitMs)
-            handler.postDelayed({ sendSchedulesNow() }, waitMs)
-        }
+        handler.postDelayed({ querySchedules() }, 700)
+        setStatus("Agendamento salvo na fita.")
+        showScheduleStatus(
+            "✓ Agendamento salvo na fita. Relógio acertado com o horário do celular; " +
+                "o disparo deve acontecer no começo exato do minuto escolhido.",
+            done = true
+        )
     }
 
     private fun showScheduleStatus(text: String, done: Boolean) {
@@ -1103,20 +1093,20 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun sendClockSync(exactSeconds: Boolean = false) {
+    private fun sendClockSync() {
         val now = Calendar.getInstance()
         val year = now.get(Calendar.YEAR)
         val weekday = ((now.get(Calendar.DAY_OF_WEEK) + 5) % 7) + 1 // 1=segunda … 7=domingo
         val bytes = byteArrayOf(
-            0xBC.toByte(), 0x0B, 0x07,
+            0xBC.toByte(), 0x0B, 0x08,
             hi(year), lo(year),
             (now.get(Calendar.MONTH) + 1).toByte(),
             now.get(Calendar.DAY_OF_MONTH).toByte(),
             now.get(Calendar.HOUR_OF_DAY).toByte(),
             now.get(Calendar.MINUTE).toByte(),
-            if (exactSeconds) now.get(Calendar.SECOND).toByte() else 0x00,
-            0x55,
-            weekday.toByte()
+            now.get(Calendar.SECOND).toByte(),
+            weekday.toByte(),
+            0x55
         )
         sendFrame(bytes, "Acertar relógio da fita")
     }
