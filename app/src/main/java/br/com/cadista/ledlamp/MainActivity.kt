@@ -236,7 +236,7 @@ class MainActivity : Activity() {
         )
         loadScheduleState()
         buildUi()
-        log("LED Lamp v1.6 — fita de 66 LEDs.")
+        log("LED Lamp v1.7 — fita de 66 LEDs.")
         log("Feche o MR Star antes de conectar, pois a fita aceita uma conexão por vez.")
         ensurePermissions()
     }
@@ -1016,18 +1016,26 @@ class MainActivity : Activity() {
             log("Agendamento guardado no celular; conecte na fita e salve de novo para enviar.")
             return
         }
-        // O controlador parece guardar também os segundos do momento do ajuste.
-        // Esperar o minuto virar e sincronizar em :00 faz o agendamento
-        // disparar no começo exato do minuto escolhido.
+        // Salva na hora, acertando o relógio com o horário completo do celular.
+        // Como este controlador guarda a "fase" dos segundos do ajuste, o app
+        // faz sozinho um ajuste fino no virar do próximo minuto (segundos
+        // zerados), sem travar a tela nem exigir espera do usuário.
+        sendClockSync(exactSeconds = true)
+        sendSchedule(true, scheduleOn)
+        sendSchedule(false, scheduleOff)
         val now = Calendar.getInstance()
         val waitMs = (60 - now.get(Calendar.SECOND)) * 1000L -
             now.get(Calendar.MILLISECOND) + 150L
         if (now.get(Calendar.SECOND) == 0) {
-            sendSchedulesNow()
+            showScheduleStatus(
+                "✓ Agendamento salvo na fita, com os segundos zerados. " +
+                    "Ele vai disparar no começo exato do minuto escolhido.",
+                done = true
+            )
+            handler.postDelayed({ querySchedules() }, 700)
         } else {
-            val seconds = (waitMs / 1000).toInt()
-            log("Aguardando ${seconds}s para enviar o agendamento com os segundos zerados…")
-            setStatus("Aguardando o minuto virar para salvar o agendamento…")
+            log("Agendamento salvo; ajuste fino automático em ${(waitMs / 1000).toInt()}s.")
+            setStatus("Agendamento salvo. Ajuste fino automático no virar do minuto…")
             startScheduleCountdown(waitMs)
             handler.postDelayed({ sendSchedulesNow() }, waitMs)
         }
@@ -1056,13 +1064,14 @@ class MainActivity : Activity() {
             override fun run() {
                 val remainingMs = deadline - System.currentTimeMillis()
                 if (remainingMs <= 0) {
-                    showScheduleStatus("Enviando o agendamento para a fita…", done = false)
+                    showScheduleStatus("Fazendo o ajuste fino dos segundos…", done = false)
                     return
                 }
                 val seconds = ((remainingMs + 999) / 1000).toInt()
                 showScheduleStatus(
-                    "⏳ Aguardando o minuto virar para acertar sem os segundos…\n" +
-                        "Faltam $seconds segundo(s). Mantenha o celular conectado à fita.",
+                    "✓ Agendamento já salvo na fita.\n" +
+                        "⏳ Ajuste fino dos segundos em $seconds segundo(s), " +
+                        "no virar do minuto. Se puder, mantenha o celular conectado até lá.",
                     done = false
                 )
                 handler.postDelayed(this, 250)
@@ -1094,7 +1103,7 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun sendClockSync() {
+    private fun sendClockSync(exactSeconds: Boolean = false) {
         val now = Calendar.getInstance()
         val year = now.get(Calendar.YEAR)
         val weekday = ((now.get(Calendar.DAY_OF_WEEK) + 5) % 7) + 1 // 1=segunda … 7=domingo
@@ -1105,7 +1114,7 @@ class MainActivity : Activity() {
             now.get(Calendar.DAY_OF_MONTH).toByte(),
             now.get(Calendar.HOUR_OF_DAY).toByte(),
             now.get(Calendar.MINUTE).toByte(),
-            0x00, // segundos zerados
+            if (exactSeconds) now.get(Calendar.SECOND).toByte() else 0x00,
             0x55,
             weekday.toByte()
         )
